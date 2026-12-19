@@ -202,16 +202,17 @@ export function mapRecords(records: readonly AIAnnotation[], tr: Transform): Map
 /**
  * Carry the records from `before` onto `after`, a whole-document replace:
  * each live range is mapped through the one region where the two texts
- * differ (a range clear of it shifts, one enclosing it grows), a range the
- * region cuts through goes back on the nearest occurrence of its old text,
- * and only a range with no such occurrence detaches. Zero-width records are
- * clamped into the new document. Returns the same array when nothing changed.
+ * differ (a range clear of it shifts, a pure insertion strictly inside it
+ * splits it), a replacement that cuts through the region goes back on the
+ * nearest occurrence of its old text, and only a range with no such
+ * occurrence detaches. Zero-width records are clamped into the new document.
+ * Returns the same array when nothing changed.
  */
 export function reanchorRecords(records: readonly AIAnnotation[], before: PMNode, after: PMNode): RecordChanges {
   if (records.length === 0) return { records, moved: [], detached: [] }
   const size = after.content.size
   const live = records.filter((a) => !a.detached && a.from < a.to)
-  let mapping: ((from: number, to: number) => { from: number; to: number } | null) | null = null
+  let mapping: ((from: number, to: number) => { from: number; to: number } | { from: number; to: number }[] | null) | null = null
   if (live.length > 0) {
     const beforeIndex = textIndex(before)
     const anchors = snapshotAnchors(beforeIndex, live)
@@ -247,6 +248,21 @@ export function reanchorRecords(records: readonly AIAnnotation[], before: PMNode
       continue
     }
     const range = mapping(a.from, a.to)
+    if (Array.isArray(range)) {
+      const [left, right] = range
+      const first = { ...a, from: left.from, to: left.to, content: labelOf(after, left.from, left.to) }
+      const second = {
+        ...a,
+        id: generateId(),
+        from: right.from,
+        to: right.to,
+        content: labelOf(after, right.from, right.to)
+      }
+      out.push(first, second)
+      moved.push(first, second)
+      changed = true
+      continue
+    }
     if (!range || range.from < 0 || range.to > size || range.from >= range.to) {
       const d = { ...a, detached: true }
       out.push(d)

@@ -8,10 +8,11 @@
  * live annotation over with the helpers here instead: index the doc's text
  * before and after, then map each range the way a single replace step would.
  * The text before and after differ in one region: a range outside it shifts,
- * one spanning it grows around the edit, exactly as typing inside a highlight
- * does in the editor. A range the region cuts through goes back on the
- * nearest occurrence of its old text, and only an annotation with no such
- * occurrence detaches.
+ * one spanning it grows around the edit. A pure insertion strictly inside an
+ * annotation is represented as two ranges so source-mode edits match rich
+ * mode provenance. A range the region cuts through goes back on the nearest
+ * occurrence of its old text, and only an annotation with no such occurrence
+ * detaches.
  */
 
 import type { Node as PMNode } from '@tiptap/pm/model'
@@ -38,6 +39,7 @@ export function textIndex(doc: PMNode): { text: string; pos: number[] } {
 
 export type TextIndex = ReturnType<typeof textIndex>
 export type DocRange = { from: number; to: number }
+export type MappedDocRange = DocRange | DocRange[]
 
 export interface AnchorSnapshot {
   from: number
@@ -121,16 +123,36 @@ export function reanchorMapping(
   before: TextIndex,
   after: TextIndex,
   anchors: AnchorSnapshot[]
-): (from: number, to: number) => DocRange | null {
+): (from: number, to: number) => MappedDocRange | null {
   const mapped = mapThroughDiff(before.text, after.text)
+  const shortest = Math.min(before.text.length, after.text.length)
+  let prefix = 0
+  while (prefix < shortest && before.text[prefix] === after.text[prefix]) prefix++
+  let suffix = 0
+  while (
+    suffix < shortest - prefix &&
+    before.text[before.text.length - 1 - suffix] === after.text[after.text.length - 1 - suffix]
+  ) suffix++
+  const changedEnd = before.text.length - suffix
+  const delta = after.text.length - before.text.length
+  const pureInsertion = delta > 0 && changedEnd === prefix
   const moved = new Map<string, DocRange | null>()
+  const split = new Map<string, DocRange[]>()
   for (const a of anchors) {
+    if (pureInsertion && a.start < prefix && prefix < a.end) {
+      const left = toDocRange(after, a.start, prefix)
+      const right = toDocRange(after, prefix + delta, a.end + delta)
+      if (left && right) split.set(`${a.from}:${a.to}`, [left, right])
+      else moved.set(`${a.from}:${a.to}`, null)
+      continue
+    }
     const offsets = mapped(a.start, a.end)
     const range = (offsets && toDocRange(after, offsets[0], offsets[1])) ?? nearestMatch(after, a.text, a.from)
     moved.set(`${a.from}:${a.to}`, range)
   }
   return (from, to) => {
     const key = `${from}:${to}`
+    if (split.has(key)) return split.get(key)!
     return moved.has(key) ? moved.get(key)! : { from, to }
   }
 }

@@ -222,6 +222,20 @@ describe('reanchorRecords', () => {
     expect(d.detached).toHaveLength(1)
   })
 
+  it('splits a highlight around a pure insertion inside its text', () => {
+    const a = record(before, 'rewritten text.')
+    const after = docOf(PROBE.replace('rewritten text.', 'rewritten inserted text.'))
+    const result = reanchorRecords([a], before, after)
+
+    expect(result.records).toHaveLength(2)
+    expect(result.records.map((r) => textAt(after, r))).toEqual(['rewritten ', 'text.'])
+    expect(result.records.map((r) => r.content)).toEqual(['rewritten ', 'text.'])
+    expect(result.records[0].id).toBe(a.id)
+    expect(result.records[1].id).not.toBe(a.id)
+    expect(result.moved).toHaveLength(2)
+    expect(result.detached).toEqual([])
+  })
+
   it('returns the same array when nothing changed and clamps a zero-width marker', () => {
     const a = record(before, 'rewritten text.')
     const same = reanchorRecords([a], before, before)
